@@ -14,7 +14,7 @@ import java.time.LocalDate;
 import java.util.List;
 
 @Component
-@Profile("local")
+@Profile({"local", "h2"})
 @Order(5)
 public class LocalSampleDataInitializer implements CommandLineRunner {
 
