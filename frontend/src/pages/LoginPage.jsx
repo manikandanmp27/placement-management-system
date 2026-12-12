@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation, Navigate, Link } from 'react-router-dom';
-import { GraduationCap, Lock, Mail, AlertCircle, Loader2, Sun, Moon, User, Briefcase } from 'lucide-react';
+import { GraduationCap, Lock, Mail, AlertCircle, Loader2, Sun, Moon, User, Briefcase, Clock } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 
@@ -16,6 +16,20 @@ export function LoginPage() {
   const [error, setError] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [demoLoadingRole, setDemoLoadingRole] = useState(null);
+  const [slowSeconds, setSlowSeconds] = useState(0);
+
+  const isBusy = isSubmitting || !!demoLoadingRole;
+
+  useEffect(() => {
+    if (!isBusy) {
+      setSlowSeconds(0);
+      return;
+    }
+    const timer = setInterval(() => {
+      setSlowSeconds((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isBusy]);
 
   const from = location.state?.from?.pathname || '/';
 
@@ -168,6 +182,19 @@ export function LoginPage() {
           >
             <AlertCircle size={18} strokeWidth={1.75} style={{ flexShrink: 0, marginTop: '2px' }} />
             <div>{error}</div>
+          </div>
+        )}
+
+        {isBusy && slowSeconds >= 2 && (
+          <div
+            className="alert alert-info"
+            style={{ marginBottom: 'var(--space-5)' }}
+            role="status"
+          >
+            <Clock size={18} strokeWidth={1.75} style={{ flexShrink: 0, marginTop: '2px' }} />
+            <div>
+              Waking up backend server ({slowSeconds}s)… Render free-tier cold starts typically take 30–60 seconds.
+            </div>
           </div>
         )}
 

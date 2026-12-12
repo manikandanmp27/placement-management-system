@@ -1,10 +1,12 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import authApi from '../api/auth';
 import { getStoredToken, setStoredToken, removeStoredToken } from '../api/client';
+import { useBackendStatus } from './BackendStatusContext';
 
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
+  const { isReady, bypassed } = useBackendStatus();
   const [user, setUser] = useState(null);
   const [token, setToken] = useState(() => getStoredToken());
   const [loading, setLoading] = useState(true);
@@ -83,6 +85,10 @@ export function AuthProvider({ children }) {
   }, []);
 
   useEffect(() => {
+    if (!isReady && !bypassed) {
+      return;
+    }
+
     let isMounted = true;
 
     async function validateSession() {
@@ -92,17 +98,24 @@ export function AuthProvider({ children }) {
         return;
       }
 
+      if (isMounted) setLoading(true);
+
       try {
-        const profile = await authApi.getProfile();
+        const profile = await authApi.getProfile({ timeoutMs: 15000 });
         if (isMounted) {
           setUser(profile);
           setToken(savedToken);
         }
-      } catch {
-        removeStoredToken();
-        if (isMounted) {
+      } catch (err) {
+        // Only wipe stored token if the server explicitly rejected it (401/403), not on transient cold-start timeouts
+        if (err?.status === 401 || err?.status === 403 || (!err?.isColdStart && err?.status !== 0)) {
+          removeStoredToken();
+          if (isMounted) {
+            setUser(null);
+            setToken(null);
+          }
+        } else if (isMounted) {
           setUser(null);
-          setToken(null);
         }
       } finally {
         if (isMounted) {
@@ -122,7 +135,7 @@ export function AuthProvider({ children }) {
       isMounted = false;
       window.removeEventListener('auth:unauthorized', handleUnauthorized);
     };
-  }, [logout]);
+  }, [isReady, bypassed, logout]);
 
   const value = {
     user,

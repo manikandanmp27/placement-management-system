@@ -1,5 +1,6 @@
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api';
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api';
 const TOKEN_KEY = 'cpms_token';
+const DEFAULT_REQUEST_TIMEOUT_MS = 65000;
 
 export function getStoredToken() {
   try {
@@ -30,7 +31,7 @@ export function removeStoredToken() {
 }
 
 async function request(endpoint, options = {}) {
-  const { params, headers = {}, ...restOptions } = options;
+  const { params, headers = {}, timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS, ...restOptions } = options;
 
   let url = `${API_BASE_URL}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
 
@@ -59,9 +60,13 @@ async function request(endpoint, options = {}) {
     restOptions.body = JSON.stringify(restOptions.body);
   }
 
+  const controller = new AbortController();
+  const timeoutId = timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null;
+
   try {
     const response = await fetch(url, {
       headers: defaultHeaders,
+      signal: controller.signal,
       ...restOptions,
     });
 
@@ -84,6 +89,15 @@ async function request(endpoint, options = {}) {
         if (typeof window !== 'undefined') {
           window.dispatchEvent(new CustomEvent('auth:unauthorized'));
         }
+      }
+
+      if (response.status === 502 || response.status === 503 || response.status === 504) {
+        const wakeError = new Error(
+          `Backend service is temporarily starting up (HTTP ${response.status}). If hosted on Render free tier, please wait 30–60 seconds and try again.`
+        );
+        wakeError.status = response.status;
+        wakeError.isColdStart = true;
+        throw wakeError;
       }
 
       let errorMessage = '';
@@ -111,20 +125,62 @@ async function request(endpoint, options = {}) {
 
     return data;
   } catch (error) {
+    if (error.name === 'AbortError') {
+      const timeoutError = new Error(
+        `Request timed out waiting for backend (${API_BASE_URL}). If your backend is waking up from sleep on Render, please wait a moment and try again.`
+      );
+      timeoutError.status = 0;
+      timeoutError.isTimeout = true;
+      timeoutError.isColdStart = true;
+      throw timeoutError;
+    }
+
     if (error.name === 'TypeError' && error.message.includes('fetch')) {
-      const netError = new Error(`Unable to connect to backend API (${API_BASE_URL}). If your backend is hosted on a free tier (e.g. Render), it may take 30-60 seconds to spin up from sleep. Please wait a moment and try again.`);
+      const netError = new Error(
+        `Unable to connect to backend API (${API_BASE_URL}). If your backend is hosted on a free tier (e.g. Render), it may take 30–60 seconds to spin up from sleep. Please wait a moment and try again.`
+      );
       netError.status = 0;
+      netError.isColdStart = true;
       throw netError;
     }
     throw error;
+  } finally {
+    if (timeoutId) {
+      clearTimeout(timeoutId);
+    }
+  }
+}
+
+export async function checkBackendHealth(timeoutMs = 10000) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  const healthUrl = `${API_BASE_URL}/health`;
+
+  try {
+    const response = await fetch(healthUrl, {
+      method: 'GET',
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      const err = new Error(`Health check returned HTTP ${response.status}`);
+      err.status = response.status;
+      throw err;
+    }
+
+    return await response.json().catch(() => ({ status: 'UP' }));
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 
 export const apiClient = {
-  get: (endpoint, params = null) => request(endpoint, { method: 'GET', params }),
-  post: (endpoint, body = null, params = null) => request(endpoint, { method: 'POST', body, params }),
-  put: (endpoint, body = null, params = null) => request(endpoint, { method: 'PUT', body, params }),
-  delete: (endpoint) => request(endpoint, { method: 'DELETE' }),
+  get: (endpoint, params = null, options = {}) => request(endpoint, { method: 'GET', params, ...options }),
+  post: (endpoint, body = null, params = null, options = {}) => request(endpoint, { method: 'POST', body, params, ...options }),
+  put: (endpoint, body = null, params = null, options = {}) => request(endpoint, { method: 'PUT', body, params, ...options }),
+  delete: (endpoint, options = {}) => request(endpoint, { method: 'DELETE', ...options }),
 };
 
 export default apiClient;
