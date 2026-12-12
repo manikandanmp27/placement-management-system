@@ -32,6 +32,8 @@ replay_pid*
 *.env
 application-local.properties
 backend/src/main/resources/application-local.properties
+application-local-secrets.properties
+backend/src/main/resources/application-local-secrets.properties
 
 # Build output
 target/
@@ -46,4 +48,3 @@ frontend/dist/
 .vscode/
 
 DECISION.md
-backend/src/main/resources/application.properties
